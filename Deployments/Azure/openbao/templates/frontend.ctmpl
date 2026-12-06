@@ -1,0 +1,3 @@
+{{ with secret "secret/data/prod/frontend" -}}
+PHOTO_VERIFICATION_SECRET={{ index .Data.data "photo-verification-secret" }}
+{{ end -}}

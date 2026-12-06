@@ -1,0 +1,9 @@
+{{ with secret "secret/data/prod/backend" -}}
+BIRD_API_KEY={{ index .Data.data "bird-api-key" }}
+JWT_SECRET={{ index .Data.data "jwt-secret" }}
+SPRING_MAIL_PASSWORD={{ index .Data.data "mail-password" }}
+PHOTO_VERIFICATION_SECRET={{ index .Data.data "photo-verification-secret" }}
+{{ end -}}
+{{ with secret "secret/data/prod/postgres" -}}
+SPRING_DATASOURCE_PASSWORD={{ index .Data.data "postgres-password" }}
+{{ end -}}

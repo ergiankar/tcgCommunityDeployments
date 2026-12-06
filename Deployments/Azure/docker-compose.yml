@@ -18,16 +18,88 @@ services:
       - backend
     networks:
       - tcg-network
+
+  openbao:
+    image: docker.io/openbao/openbao:2.7.1
+    container_name: tcg-openbao
+    restart: unless-stopped
+    command: server
+
+    environment:
+      SKIP_CHOWN: "true"
+      VAULT_ADDR: "https://openbao:8200"
+      VAULT_CACERT: "/openbao/tls/ca.crt"
+
+    volumes:
+      - ./openbao/config:/openbao/config:ro
+      - ./openbao/tls:/openbao/tls:ro
+      - ./openbao/policies:/openbao/policies:ro
+      - openbao_data:/openbao/file
+      - openbao_audit:/openbao/logs
+      - type: bind
+        source: ./openbao/raft-data
+        target: /openbao/data
+        bind:
+          create_host_path: false
+
+    networks:
+      - tcg-network
+
+    security_opt:
+      - no-new-privileges:true
+
+  openbao-agent:
+    image: docker.io/openbao/openbao:2.7.1
+    container_name: tcg-openbao-agent
+    restart: unless-stopped
+
+    user: "1000:1000"
+
+    entrypoint: ["bao"]
+
+    command:
+      - agent
+      - -config=/openbao/agent/agent.hcl
+
+    environment:
+      HOME: /tmp
+
+    volumes:
+      - ./openbao/agent:/openbao/agent:ro
+      - ./openbao/approle:/openbao/approle:ro
+      - ./openbao/templates:/openbao/templates:ro
+      - ./openbao/tls/ca.crt:/openbao/tls/ca.crt:ro
+      - ./secrets:/secrets
+
+    networks:
+      - tcg-network
+
+    depends_on:
+      - openbao
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
   postgres:
     image: postgres:16-alpine
+
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tcgcommunity}
       POSTGRES_USER: ${POSTGRES_USER:-tcg}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Debes definir POSTGRES_PASSWORD}
-    #ports:
-    #  - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+
+    secrets:
+      - db_password
+
+    ports:
+      - "5432:5432"
+
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata-prd:/var/lib/postgresql/data
+
     healthcheck:
       test:
         - CMD-SHELL
@@ -36,7 +108,9 @@ services:
       timeout: 3s
       retries: 10
       start_period: 5s
+
     restart: unless-stopped
+
     networks:
       - tcg-network
 
@@ -44,12 +118,16 @@ services:
     image: ${BACKEND_IMAGE:-tcg-community-back:1.0.0}
     container_name: tcg-community-backend
     restart: unless-stopped
-    
+
+    env_file:
+      - path: ./secrets/backend.env
+        format: raw
+
     logging:
       driver: json-file
       options:
         max-size: "10m"
-        max-file: "3"  
+        max-file: "3"
 
     environment:
       # Spring
@@ -59,15 +137,12 @@ services:
       # Base de datos
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-tcgcommunity}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-tcg}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Debes definir POSTGRES_PASSWORD}
 
       # Seguridad
-      JWT_SECRET: ${JWT_SECRET:?Debes definir JWT_SECRET}
       FRONTEND_URL: ${FRONTEND_URL:?Debes definir FRONTEND_URL}
       REQUIRE_VERIFIED_EMAIL: ${REQUIRE_VERIFIED_EMAIL:-true}
 
-      #Whatsapp  
-      BIRD_API_KEY: ${BIRD_API_KEY:?Debes añadir la API KEY de Bird}
+      # Whatsapp
       WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-log}
 
       # Google
@@ -80,11 +155,9 @@ services:
       SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-}
       SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-587}
       SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-}
-      SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-}
       SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH: ${SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH:-true}
       SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: ${SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE:-true}
 
-      PHOTO_VERIFICATION_SECRET: ${PHOTO_VERIFICATION_SECRET}
       PHOTO_VERIFICATION_TRUST_CLIENT_FLAG: ${PHOTO_VERIFICATION_TRUST_CLIENT_FLAG:-true}
 
       # Logging
@@ -105,27 +178,35 @@ services:
 
   frontend:
     image: ${FRONTEND_IMAGE:-tcgcommunity-front-app:1.0.0}
+
+    env_file:
+      - path: ./secrets/frontend.env
+        format: raw
+
     environment:
       NODE_ENV: production
       PORT: 3000
       HOSTNAME: 0.0.0.0
-      # La misma clave que el backend (PHOTO_VERIFICATION_SECRET): con ella el servidor web firma las fotos que ha
-      # comprobado contra la imagen oficial. Sin ella, en producción ninguna foto queda verificada.
-      PHOTO_VERIFICATION_SECRET: ${PHOTO_VERIFICATION_SECRET}
-      # Sin él, la pantalla de acceso no enseña el botón de Google (el mismo identificador que el backend)
+
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       API_BASE_URL: ${API_BASE_URL:-http://backend:8080}
       API_DEV: ${API_DEV:-}
-    # Catálogo, imágenes oficiales y huellas de las cartas: persisten entre despliegues (ver README)
+
+    # Catálogo, imágenes oficiales y huellas
     volumes:
-      - tcg-data:/app/data/card-images
+      - /opt/tcg-community/data:/app/data
+
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
+
     depends_on:
       - backend
+
     restart: unless-stopped
+
     expose:
       - "3000"
+
     networks:
       - tcg-network
 
@@ -147,9 +228,16 @@ services:
       - "8080"
     networks:
       - tcg-network
+
 volumes:
-  pgdata:
+  pgdata-prd:
   tcg-data:
+  openbao_data:
+  openbao_audit:
+
+secrets:
+  db_password:
+    file: ./secrets/db_password
 
 networks:
   tcg-network:

@@ -32,3 +32,11 @@ Thumbs.db
 
 # Certificados de desarrollo
 nginx/certs/*.pem
+
+# Credenciales y certificados locales de OpenBao
+Deployments/Azure/openbao/approle/
+Deployments/Azure/openbao/tls/
+Deployments/Azure/openbao/raft-data/
+
+# Copias locales de Compose
+Deployments/Azure/docker-compose.yml.bak

@@ -1,0 +1,3 @@
+{{- with secret "secret/data/prod/postgres" -}}
+{{- index .Data.data "postgres-password" -}}
+{{- end -}}
